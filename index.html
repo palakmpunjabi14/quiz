@@ -1,0 +1,1624 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PMPulse — Your PM Career Diagnostic</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useCallback } = React;
+
+    // ── Google Sign-In ──
+    // Replace with your OAuth 2.0 Client ID from Google Cloud Console
+    const GOOGLE_CLIENT_ID = '240219578176-lb04gh57sogr1g6og854pagpf7kau5ss.apps.googleusercontent.com';
+    const SUPABASE_URL = 'https://rkdietnzkvzrzakuguuv.supabase.co';
+    const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJrZGlldG56a3Z6cnpha3VndXV2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQxNjAzODcsImV4cCI6MjA4OTczNjM4N30.TEqoVzRmyKRZBF9_5DbSB9V3ZMAJdXqsubHE0ub7mlA';
+
+    function decodeJwtPayload(token) {
+      const base64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      return JSON.parse(atob(base64));
+    }
+
+    // ── Supabase Client ──
+    const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    async function saveQuizUser(user, answers, result) {
+      try {
+        const { error } = await supabase.from('quiz_users').upsert({
+          email: user.email,
+          name: user.name,
+          picture: user.picture,
+          answers: answers,
+          result: result,
+        }, { onConflict: 'email' });
+        if (error) console.error('Supabase save error:', error);
+      } catch (err) {
+        console.error('Failed to save to Supabase:', err);
+      }
+    }
+
+    const QUESTIONS = [
+      {
+        id: 'q1_role',
+        dimension: 'Professional Identity',
+        question: 'What best describes your current role?',
+        type: 'single',
+        options: [
+          'Software Engineer',
+          'Data or Business Analyst',
+          'Management Consultant',
+          'Product Designer or UX Researcher',
+          'Marketing or Growth',
+          'MBA Student (current)',
+          'Project or Program Manager',
+          'Other',
+        ],
+      },
+      {
+        id: 'q2_daily_work',
+        dimension: 'Professional Identity',
+        question: 'Which of these best describes your daily work?',
+        type: 'multi',
+        exactCount: 2,
+        helperText: 'Pick 2',
+        options: [
+          'Writing code or building systems',
+          'Analysing data and spotting patterns',
+          'Talking to customers or end-users',
+          'Creating designs, wireframes, or prototypes',
+          'Managing timelines, stakeholders, or cross-functional teams',
+          'Developing strategy or business cases',
+        ],
+      },
+      {
+        id: 'q3_experience',
+        dimension: 'Experience Depth',
+        question: 'How many years of professional experience do you have?',
+        type: 'single',
+        options: ['0-1 years', '2-3 years', '4-6 years', '7-10 years', '10+ years'],
+      },
+      {
+        id: 'q4_activities',
+        dimension: 'Experience Depth',
+        question: 'Have you done any of these in your current or past roles?',
+        type: 'multi',
+        anyCount: true,
+        helperText: 'Select all that apply',
+        noneOption: 'None of these',
+        options: [
+          'Led a project from idea to delivery',
+          'Conducted user interviews, surveys, or usability tests',
+          'Written a product spec, PRD, or requirements document',
+          'Analysed metrics to make or recommend a decision',
+          'Built something end-to-end (app, tool, side project, internal tool)',
+          'Presented to senior leadership or external stakeholders',
+          'None of these',
+        ],
+      },
+      {
+        id: 'q5_why_pm',
+        dimension: 'Motivation',
+        question: 'Why are you considering product management?',
+        type: 'multi',
+        exactCount: 2,
+        helperText: 'Pick your top 2',
+        options: [
+          'I want more influence over what gets built',
+          'I have hit a ceiling in my current role',
+          'The salary and career growth attract me',
+          'I enjoy working across different teams and functions',
+          "A friend or colleague's PM journey inspired me",
+          'I want to build things that solve real user problems',
+        ],
+      },
+      {
+        id: 'q6_excitement',
+        dimension: 'Motivation',
+        question: 'What excites you most about product work?',
+        type: 'single',
+        options: [
+          'Understanding user problems deeply and designing for them',
+          'Making data-driven decisions and running experiments',
+          'Working closely with engineers on technical solutions',
+          'Defining product strategy and market positioning',
+          'Growing key metrics and optimising funnels',
+        ],
+      },
+      {
+        id: 'q7_strengths',
+        dimension: 'Natural Strengths',
+        question: 'Which of these feels most natural to you?',
+        type: 'multi',
+        exactCount: 2,
+        helperText: 'Pick 2',
+        options: [
+          'Breaking down technical systems and understanding how things work',
+          'Analysing data to find insights and patterns',
+          'Talking to people and understanding their frustrations',
+          'Thinking about business models, markets, and competitive positioning',
+          'Communicating ideas clearly and aligning different teams',
+        ],
+      },
+      {
+        id: 'q8_gap',
+        dimension: 'Natural Strengths',
+        question: 'And which feels least natural?',
+        type: 'single',
+        showStrengthHints: true,
+        options: [
+          'Breaking down technical systems and understanding how things work',
+          'Analysing data to find insights and patterns',
+          'Talking to people and understanding their frustrations',
+          'Thinking about business models, markets, and competitive positioning',
+          'Communicating ideas clearly and aligning different teams',
+        ],
+      },
+      {
+        id: 'q9_ambiguity',
+        dimension: 'Natural Strengths',
+        question: 'How comfortable are you operating without clear direction?',
+        type: 'single',
+        options: [
+          "I thrive in ambiguity - give me a problem and I'll figure it out",
+          'I can handle it if I have some structure and support',
+          'I prefer having a clear plan before I act',
+          'I need well-defined processes and expectations',
+        ],
+      },
+      {
+        id: 'q10_company',
+        dimension: 'Target & Timeline',
+        question: 'What type of company interests you?',
+        type: 'single',
+        options: [
+          'Large tech (FAANG, Google, Amazon, etc.)',
+          'High-growth startup (Series A-C)',
+          'Mid-size product company',
+          'Fintech or specialised vertical',
+          "I'm not sure yet",
+        ],
+      },
+      {
+        id: 'q11_hours',
+        dimension: 'Target & Timeline',
+        question: 'How many hours per week can you dedicate to PM preparation?',
+        type: 'single',
+        options: ['Less than 5 hours', '5-10 hours', '10-15 hours', '15+ hours'],
+      },
+      {
+        id: 'q12_timeline',
+        dimension: 'Target & Timeline',
+        question: 'When do you want to start applying for PM roles?',
+        type: 'single',
+        options: [
+          'Within 3 months',
+          '3-6 months',
+          '6-12 months',
+          'No fixed timeline - I want to be ready first',
+        ],
+      },
+    ];
+
+    // ── Scoring Engine ──
+    const MOTIVATION_TAGS = {
+      'I want more influence over what gets built': 'pull',
+      'I have hit a ceiling in my current role': 'push',
+      'The salary and career growth attract me': 'push',
+      'I enjoy working across different teams and functions': 'pull',
+      "A friend or colleague's PM journey inspired me": 'neutral',
+      'I want to build things that solve real user problems': 'pull',
+    };
+
+    const AMBIGUITY_SCORES = {
+      "I thrive in ambiguity - give me a problem and I'll figure it out": 3,
+      'I can handle it if I have some structure and support': 2,
+      'I prefer having a clear plan before I act': 1,
+      'I need well-defined processes and expectations': 0,
+    };
+
+    const GAP_LABELS = {
+      'Breaking down technical systems and understanding how things work': 'Technical Depth',
+      'Analysing data to find insights and patterns': 'Data & Metrics Fluency',
+      'Talking to people and understanding their frustrations': 'User Empathy & Research',
+      'Thinking about business models, markets, and competitive positioning': 'Strategic Thinking',
+      'Communicating ideas clearly and aligning different teams': 'Stakeholder Communication',
+    };
+
+    // Sub-type point contributions
+    const SUBTYPE_POINTS = {
+      // Q1: role
+      q1_role: {
+        'Software Engineer':              { technical: 3, platform: 1 },
+        'Data or Business Analyst':       { growth: 2 },
+        'Management Consultant':          { platform: 2 },
+        'Product Designer or UX Researcher': { consumer: 2 },
+        'Marketing or Growth':            { consumer: 1, growth: 2 },
+        'MBA Student (current)':          { platform: 1, growth: 1 },
+        'Project or Program Manager':     { technical: 1, consumer: 1 },
+        'Other':                          {},
+      },
+      // Q2: daily work
+      q2_daily_work: {
+        'Writing code or building systems':         { technical: 3, platform: 1 },
+        'Analysing data and spotting patterns':      { growth: 2 },
+        'Talking to customers or end-users':         { consumer: 2 },
+        'Creating designs, wireframes, or prototypes': { consumer: 1 },
+        'Managing timelines, stakeholders, or cross-functional teams': { growth: 1 },
+        'Developing strategy or business cases':     { platform: 2 },
+      },
+      // Q6: excitement
+      q6_excitement: {
+        'Understanding user problems deeply and designing for them':  { consumer: 3 },
+        'Making data-driven decisions and running experiments':       { growth: 3 },
+        'Working closely with engineers on technical solutions':      { technical: 3 },
+        'Defining product strategy and market positioning':           { platform: 3 },
+        'Growing key metrics and optimising funnels':                 { growth: 3 },
+      },
+      // Q7: strengths
+      q7_strengths: {
+        'Breaking down technical systems and understanding how things work': { technical: 2, platform: 1 },
+        'Analysing data to find insights and patterns':                     { growth: 2 },
+        'Talking to people and understanding their frustrations':            { consumer: 2 },
+        'Thinking about business models, markets, and competitive positioning': { platform: 2, growth: 1 },
+        'Communicating ideas clearly and aligning different teams':          { consumer: 1 },
+      },
+    };
+
+    // Gap severity per sub-type
+    const GAP_SEVERITY = {
+      consumer:  { 'Technical Depth': 'Addressable', 'Data & Metrics Fluency': 'Important', 'User Empathy & Research': 'Critical', 'Strategic Thinking': 'Important', 'Stakeholder Communication': 'Critical' },
+      growth:    { 'Technical Depth': 'Addressable', 'Data & Metrics Fluency': 'Critical', 'User Empathy & Research': 'Important', 'Strategic Thinking': 'Important', 'Stakeholder Communication': 'Important' },
+      technical: { 'Technical Depth': 'Critical', 'Data & Metrics Fluency': 'Important', 'User Empathy & Research': 'Addressable', 'Strategic Thinking': 'Addressable', 'Stakeholder Communication': 'Important' },
+      platform:  { 'Technical Depth': 'Critical', 'Data & Metrics Fluency': 'Important', 'User Empathy & Research': 'Addressable', 'Strategic Thinking': 'Critical', 'Stakeholder Communication': 'Important' },
+    };
+
+    const SUBTYPE_LABELS = {
+      consumer: 'Consumer PM',
+      growth: 'Growth PM',
+      technical: 'Technical PM',
+      platform: 'Platform PM',
+    };
+
+    const SUBTYPE_DESCRIPTIONS = {
+      consumer: 'You would work on user-facing products, deeply understanding customer needs and translating them into experiences people love.',
+      growth: 'You would own metrics, run experiments, and optimize funnels - using data to drive product decisions and business outcomes.',
+      technical: 'You would work closely with engineering teams on platform, infrastructure, or developer-facing products - bridging technical complexity and product value.',
+      platform: 'You would define product strategy, manage ecosystems, and make high-level decisions about market positioning and platform architecture.',
+    };
+
+    function computeScore(answers) {
+      // 1. Product-Readiness (Q4)
+      const activities = answers.q4_activities || [];
+      const activityCount = activities.includes('None of these') ? 0 : activities.length;
+      const readiness = activityCount === 0 ? 0 : activityCount <= 2 ? 1 : activityCount <= 4 ? 2 : 3;
+
+      // 2. Motivation (Q5)
+      const motivations = answers.q5_why_pm || [];
+      const tags = motivations.map(m => MOTIVATION_TAGS[m] || 'neutral');
+      const pullCount = tags.filter(t => t === 'pull').length;
+      const pushCount = tags.filter(t => t === 'push').length;
+      const motivation = pullCount === 2 ? 2 : (pullCount === 1 && pushCount === 0) ? 2 : pullCount === 1 ? 1 : 0;
+
+      // 3. Ambiguity (Q9)
+      const ambiguity = AMBIGUITY_SCORES[answers.q9_ambiguity] ?? 1;
+
+      // 4. Total fit score
+      const totalScore = readiness + motivation + ambiguity;
+      let verdict, verdictColor, verdictMessage;
+      if (totalScore >= 6) {
+        verdict = 'Strong Fit';
+        verdictColor = '#059669';
+        verdictMessage = 'You have a strong foundation for product management. Your background, motivation, and working style align well with what the role demands.';
+      } else if (totalScore >= 3) {
+        verdict = 'Conditional Fit';
+        verdictColor = '#2563eb';
+        verdictMessage = 'PM is a realistic path for you, but there are specific gaps to close first. The good news: they are all addressable with the right focus.';
+      } else {
+        verdict = 'Explore Further';
+        verdictColor = '#d97706';
+        verdictMessage = 'PM might be right for you, but you need foundational experience first. Your roadmap starts with building product-adjacent skills in your current role before formal PM prep.';
+      }
+
+      // 5. Sub-type scoring
+      const buckets = { consumer: 0, growth: 0, technical: 0, platform: 0 };
+
+      const addPoints = (sourceKey, value) => {
+        const mapping = SUBTYPE_POINTS[sourceKey];
+        if (!mapping) return;
+        const values = Array.isArray(value) ? value : [value];
+        values.forEach(v => {
+          const pts = mapping[v];
+          if (pts) {
+            Object.entries(pts).forEach(([k, p]) => { buckets[k] += p; });
+          }
+        });
+      };
+
+      addPoints('q1_role', answers.q1_role);
+      addPoints('q2_daily_work', answers.q2_daily_work);
+      addPoints('q6_excitement', answers.q6_excitement);
+      addPoints('q7_strengths', answers.q7_strengths);
+
+      // Find top sub-type(s)
+      const sorted = Object.entries(buckets).sort((a, b) => b[1] - a[1]);
+      const topType = sorted[0][0];
+      const topScore = sorted[0][1];
+      const runnerUp = sorted[1];
+      const isClose = runnerUp && (topScore - runnerUp[1]) <= 2;
+
+      let subtype = topType;
+      let subtypeLabel = SUBTYPE_LABELS[topType];
+      let subtypeDesc = SUBTYPE_DESCRIPTIONS[topType];
+      let secondaryType = null;
+
+      if (isClose) {
+        secondaryType = runnerUp[0];
+      }
+
+      // If all scores are very low (< 3 each), recommend generalist
+      const allLow = sorted.every(([_, s]) => s < 3);
+
+      // 6. Company pairing
+      const company = answers.q10_company || '';
+      let companyLabel = company;
+      if (company === "I'm not sure yet") {
+        companyLabel = 'your roadmap will help you decide';
+      }
+
+      // 7. Gap identification
+      const gapRaw = answers.q8_gap || '';
+      const gapLabel = GAP_LABELS[gapRaw] || 'Unknown';
+      const severity = (GAP_SEVERITY[subtype] || {})[gapLabel] || 'Important';
+
+      let gapMessage;
+      if (severity === 'Critical') {
+        gapMessage = `This is a core skill for your recommended track. Closing this gap is your #1 priority before anything else.`;
+      } else if (severity === 'Important') {
+        gapMessage = `This will matter as you grow into the role, but it does not block your entry. Develop it alongside your core prep.`;
+      } else {
+        gapMessage = `Good to build over time, but not a blocker for your target role. Focus on higher-priority skills first.`;
+      }
+
+      // 8. Timeline estimation
+      const hours = answers.q11_hours || '';
+      const target = answers.q10_company || '';
+      const userTimeline = answers.q12_timeline || '';
+
+      let hoursMultiplier = 1;
+      if (hours === 'Less than 5 hours') hoursMultiplier = 1.5;
+      else if (hours === '5-10 hours') hoursMultiplier = 1.2;
+      else if (hours === '10-15 hours') hoursMultiplier = 1;
+      else if (hours === '15+ hours') hoursMultiplier = 0.8;
+
+      let baseWeeks;
+      if (readiness >= 2) baseWeeks = 10;
+      else if (readiness === 1) baseWeeks = 14;
+      else baseWeeks = 20;
+
+      if (target.includes('Large tech') || target.includes('FAANG')) baseWeeks += 4;
+
+      const estimatedMin = Math.round(baseWeeks * hoursMultiplier);
+      const estimatedMax = Math.round((baseWeeks + 4) * hoursMultiplier);
+
+      let timelineWarning = null;
+      if (userTimeline === 'Within 3 months' && estimatedMin > 12) {
+        timelineWarning = `Your timeline of 3 months is ambitious given your starting point. Candidates who apply too early often face the "feedback black hole" - rejections with no explanation. A ${estimatedMin}-${estimatedMax} week timeline dramatically improves your odds.`;
+      }
+
+      return {
+        totalScore, readiness, motivation, ambiguity,
+        verdict, verdictColor, verdictMessage,
+        subtype, subtypeLabel, subtypeDesc, secondaryType, allLow,
+        companyLabel,
+        gapLabel, severity, gapMessage,
+        estimatedMin, estimatedMax, timelineWarning,
+      };
+    }
+
+    // ── Action Gate Tasks ──
+    const ACTION_TASKS = {
+      technical: {
+        cluster: 'Technical',
+        title: 'App Teardown',
+        icon: '\u{1F527}',
+        time: '30-45 minutes',
+        instruction: 'Pick an app you use every day. Write a 200-word teardown that answers these three questions:',
+        bullets: [
+          'What is one real user problem this app solves poorly?',
+          'Why do you think this problem still exists? (technical constraint, business trade-off, or oversight?)',
+          'If you were the PM, what would you prioritise fixing first and why?',
+        ],
+        placeholder: 'Write your teardown here. Be specific - name the app, describe the problem, and explain your reasoning. There are no right answers, only honest thinking...',
+        tip: 'Focus on the "why" behind the problem, not just the "what." PMs are valued for diagnosing root causes, not listing complaints.',
+      },
+      analytical: {
+        cluster: 'Analytical',
+        title: 'Feature Trade-off',
+        icon: '\u{1F4CA}',
+        time: '30-45 minutes',
+        instruction: 'Pick a product you use regularly. If you had to make one trade-off, answer these three questions in 200 words:',
+        bullets: [
+          'Which one feature would you cut - and why is it the right one to sacrifice?',
+          'Which one feature would you add - and what user problem does it solve?',
+          'How would you measure whether your new feature was successful?',
+        ],
+        placeholder: 'Write your trade-off analysis here. Name the product, be specific about the features, and explain your reasoning...',
+        tip: 'There is no perfect answer. What matters is that you can articulate trade-offs clearly and back your decisions with a reason.',
+      },
+      creative: {
+        cluster: 'Creative',
+        title: 'User Journey Map',
+        icon: '\u{1F3A8}',
+        time: '30-45 minutes',
+        instruction: 'Think of an app where users frequently get frustrated. Map one user\'s journey in 200 words by answering:',
+        bullets: [
+          'Who is the user and what are they trying to accomplish?',
+          'Where exactly in the journey do they get stuck or frustrated?',
+          'Why does this friction point exist, and what would you change?',
+        ],
+        placeholder: 'Write your user journey map here. Be specific about the user, their goal, and the exact moment of frustration...',
+        tip: 'The best PMs notice friction that others walk past. Show that you can see the experience through someone else\'s eyes.',
+      },
+    };
+
+    function getTaskCluster(role) {
+      const technical = ['Software Engineer', 'Project or Program Manager'];
+      const analytical = ['Data or Business Analyst', 'Management Consultant', 'MBA Student (current)'];
+      if (technical.includes(role)) return 'technical';
+      if (analytical.includes(role)) return 'analytical';
+      return 'creative';
+    }
+
+    // ── Reality Check Content ──
+    const REALITY_STATS = [
+      {
+        stat: '72%',
+        label: 'of PM work is tactical execution',
+        detail: 'Prioritisation meetings, stakeholder alignment, writing specs, chasing updates. Strategy is maybe 15% of the job.',
+        source: 'Pragmatic Institute, 2024',
+      },
+      {
+        stat: '60-70%',
+        label: 'of career-switchers drop out before applying',
+        detail: 'Not because PM was wrong for them - but because they expected the role to feel different from what it actually is.',
+        source: 'Product Focus Survey, 2023',
+      },
+      {
+        stat: '#1',
+        label: 'myth: "PMs are mini-CEOs"',
+        detail: 'You have no direct authority. You cannot hire, fire, or assign work. You influence through clarity, not control. The people who succeed love that part.',
+      },
+    ];
+
+    const WEEK_IN_LIFE = {
+      consumer: {
+        title: 'Consumer PM',
+        days: [
+          { day: 'Mon', task: 'Review weekend user feedback. Triage 3 bug reports. Write a one-pager for a feature tweak.' },
+          { day: 'Tue', task: 'User interview (30 min). Sync with design on prototype. Update Jira backlog priorities.' },
+          { day: 'Wed', task: 'Sprint planning. Debate scope cuts with engineering. Lose one feature you liked.' },
+          { day: 'Thu', task: 'A/B test review meeting. Write release notes. Answer 4 Slack threads from stakeholders.' },
+          { day: 'Fri', task: 'Weekly metrics review. Prep next week\'s roadmap update for leadership. Context-switch 11 times.' },
+        ],
+      },
+      growth: {
+        title: 'Growth PM',
+        days: [
+          { day: 'Mon', task: 'Pull conversion funnel data. Spot a 3% drop in signup completion. Start investigating.' },
+          { day: 'Tue', task: 'Design experiment for checkout flow. Write hypothesis doc. Negotiate test traffic with platform team.' },
+          { day: 'Wed', task: 'Sprint planning. Scope an instrumentation ticket. Realise you need engineering help you do not have.' },
+          { day: 'Thu', task: 'Experiment results readout. One test won, one was inconclusive. Decide whether to re-run or kill.' },
+          { day: 'Fri', task: 'Weekly growth metrics review. Prep dashboard for leadership. Somebody questions your attribution model.' },
+        ],
+      },
+      technical: {
+        title: 'Technical PM',
+        days: [
+          { day: 'Mon', task: 'Architecture review with engineers. Read a technical design doc. Ask questions you feel dumb asking.' },
+          { day: 'Tue', task: 'Write requirements for an API change. Align with the team consuming your API. They want something different.' },
+          { day: 'Wed', task: 'Sprint planning. Half the sprint is tech debt. Defend why it matters to a non-technical stakeholder.' },
+          { day: 'Thu', task: 'Incident postmortem from last week. Write the summary. Nobody caused it, but everyone wants someone to.' },
+          { day: 'Fri', task: 'Documentation review. Platform adoption metrics. One team migrated, three have not. Send polite follow-ups.' },
+        ],
+      },
+      platform: {
+        title: 'Platform PM',
+        days: [
+          { day: 'Mon', task: 'Review partner integration requests. Say no to two, escalate one. Write rationale for each.' },
+          { day: 'Tue', task: 'Strategy alignment meeting with leadership. Your roadmap conflicts with another team\'s. Negotiate.' },
+          { day: 'Wed', task: 'Sprint planning. Balance platform stability vs new capabilities. Engineering wants stability. Business wants speed.' },
+          { day: 'Thu', task: 'Competitive analysis. Read 3 developer blog posts. Update positioning doc nobody reads (yet).' },
+          { day: 'Fri', task: 'Ecosystem metrics review. Developer adoption is flat. Brainstorm what is blocking it. No clear answer.' },
+        ],
+      },
+    };
+
+    const SUCCESS_TRAITS = [
+      'They enjoy the ambiguity more than they fear it',
+      'They measure progress in decisions made, not features shipped',
+      'They find energy in aligning people, not directing them',
+    ];
+
+    const STRUGGLE_TRAITS = [
+      'They expected authority that does not come with the title',
+      'They wanted to build, but the job is mostly communicating',
+      'They confused interest in products with interest in product management',
+    ];
+
+    // ── Roadmap Data ──
+    const GAP_PHASE = {
+      'Technical Depth': {
+        title: 'Close Your Gap: Technical Depth',
+        tasks: [
+          { verb: 'Read', task: '"Decode and Conquer" chapters 1-3 on technical product sense' },
+          { verb: 'Shadow', task: 'an engineer for 2 hours - ask them to walk through a system architecture' },
+          { verb: 'Write', task: 'a one-page technical design summary for a feature in an app you use daily' },
+        ],
+        milestone: 'You can explain how a feature works end-to-end from user action to database and back',
+      },
+      'Data & Metrics Fluency': {
+        title: 'Close Your Gap: Data Fluency',
+        tasks: [
+          { verb: 'Identify', task: 'the 3 metrics that matter most to a PM for a product you use daily' },
+          { verb: 'Complete', task: 'a basic SQL tutorial (Mode Analytics free course, ~2 hours)' },
+          { verb: 'Write', task: 'a one-page analysis: pick a recent feature launch and estimate its metric impact' },
+        ],
+        milestone: 'You can look at a dashboard and explain what happened, why, and what to do next',
+      },
+      'User Empathy & Research': {
+        title: 'Close Your Gap: User Research',
+        tasks: [
+          { verb: 'Conduct', task: '2 casual user interviews (friends or colleagues) about a product they find frustrating' },
+          { verb: 'Synthesise', task: 'findings using the format: observation, insight, opportunity' },
+          { verb: 'Create', task: 'one user persona from your interview data - goals, frustrations, and context' },
+        ],
+        milestone: 'You can describe a user problem without using the word "I" or referencing your own experience',
+      },
+      'Strategic Thinking': {
+        title: 'Close Your Gap: Strategic Thinking',
+        tasks: [
+          { verb: 'Write', task: 'a one-page competitive analysis for a company you admire (strengths, weaknesses, moat)' },
+          { verb: 'Read', task: '"Good Strategy Bad Strategy" chapters 1-4 (the kernel of strategy)' },
+          { verb: 'Draft', task: 'a product strategy brief for one feature you would add to that company\'s product' },
+        ],
+        milestone: 'You can articulate why a company wins, not just what it builds',
+      },
+      'Stakeholder Communication': {
+        title: 'Close Your Gap: Communication',
+        tasks: [
+          { verb: 'Write', task: 'a one-page product brief using the "why now, why this, why us" structure' },
+          { verb: 'Present', task: 'your brief to 2 people and collect structured feedback (what was clear, what was not)' },
+          { verb: 'Rewrite', task: 'the brief incorporating feedback - notice what changed and why' },
+        ],
+        milestone: 'Someone who was not in the room can read your brief and explain the idea back to you correctly',
+      },
+    };
+
+    const SUBTYPE_PHASES = {
+      consumer: [
+        {
+          title: 'Core: User-Centred Product Thinking',
+          tasks: [
+            { verb: 'Run', task: '3 user interviews for a product you want to improve - record and transcribe' },
+            { verb: 'Build', task: 'an empathy map and journey map from your interview findings' },
+            { verb: 'Write', task: 'a product requirements doc (PRD) for one improvement based on your research' },
+            { verb: 'Create', task: 'a low-fidelity wireframe or prototype of your proposed solution' },
+          ],
+          milestone: 'You have a complete case study: research, insight, solution, and prototype',
+        },
+        {
+          title: 'Build: Portfolio Case Study',
+          tasks: [
+            { verb: 'Package', task: 'your user research project into a structured PM case study (problem, process, solution, metrics)' },
+            { verb: 'Define', task: 'success metrics for your solution - what would you measure and why' },
+            { verb: 'Write', task: 'a product review of a consumer app (1,500 words) and publish it on Medium or LinkedIn' },
+          ],
+          milestone: 'You have a shareable portfolio piece that demonstrates user-centred thinking',
+        },
+      ],
+      growth: [
+        {
+          title: 'Core: Data-Driven Product Skills',
+          tasks: [
+            { verb: 'Map', task: 'the full conversion funnel of a product you use - identify every drop-off point' },
+            { verb: 'Design', task: '3 A/B test hypotheses for the biggest drop-off you found' },
+            { verb: 'Build', task: 'a metrics dashboard mockup (spreadsheet is fine) showing the KPIs you would track' },
+            { verb: 'Write', task: 'an experiment brief: hypothesis, test design, sample size, success criteria' },
+          ],
+          milestone: 'You can design an experiment, predict outcomes, and explain what you would do with each result',
+        },
+        {
+          title: 'Build: Growth Analysis Portfolio Piece',
+          tasks: [
+            { verb: 'Package', task: 'your funnel analysis into a case study (problem, data, experiments, expected impact)' },
+            { verb: 'Analyse', task: 'a real company\'s growth strategy - write up what is working and what you would change' },
+            { verb: 'Create', task: 'a growth model spreadsheet for a product showing key levers and assumptions' },
+          ],
+          milestone: 'You have a portfolio piece that shows you think in funnels, metrics, and experiments',
+        },
+      ],
+      technical: [
+        {
+          title: 'Core: Technical Product Skills',
+          tasks: [
+            { verb: 'Map', task: 'the system architecture of a product you use - APIs, databases, frontend, integrations' },
+            { verb: 'Write', task: 'a technical spec for a feature improvement including API changes and data model updates' },
+            { verb: 'Conduct', task: 'a technical trade-off analysis: compare 2 approaches to solving the same problem' },
+            { verb: 'Review', task: 'a real open-source project\'s technical decisions - write up what you agree and disagree with' },
+          ],
+          milestone: 'You can have a credible conversation with engineers about architecture trade-offs',
+        },
+        {
+          title: 'Build: Technical PM Portfolio Piece',
+          tasks: [
+            { verb: 'Package', task: 'your technical analysis into a case study (system context, problem, trade-offs, recommendation)' },
+            { verb: 'Write', task: 'a platform adoption strategy for an internal tool - how would you drive migration' },
+            { verb: 'Create', task: 'a technical roadmap for a developer-facing product with clear prioritisation rationale' },
+          ],
+          milestone: 'You have a portfolio piece that shows you bridge engineering complexity and product value',
+        },
+      ],
+      platform: [
+        {
+          title: 'Core: Strategy & Platform Thinking',
+          tasks: [
+            { verb: 'Write', task: 'a competitive landscape analysis for a market you find interesting (3-5 players, positioning, moats)' },
+            { verb: 'Design', task: 'a platform strategy doc: who are the sides, what is the value exchange, how do you bootstrap' },
+            { verb: 'Analyse', task: 'a real platform\'s ecosystem - identify what drives adoption and what creates lock-in' },
+            { verb: 'Draft', task: 'a one-page product vision for a new platform play within an existing company' },
+          ],
+          milestone: 'You can explain a platform\'s competitive advantage without mentioning features',
+        },
+        {
+          title: 'Build: Strategy Portfolio Piece',
+          tasks: [
+            { verb: 'Package', task: 'your strategy work into a case study (market context, insight, strategy, execution plan)' },
+            { verb: 'Write', task: 'a market entry analysis: should [company X] enter [market Y] and how' },
+            { verb: 'Create', task: 'a stakeholder alignment doc for a cross-team initiative with competing priorities' },
+          ],
+          milestone: 'You have a portfolio piece that shows strategic thinking and business judgment',
+        },
+      ],
+    };
+
+    const LAUNCH_PHASE = {
+      high: {
+        title: 'Launch: Interview Prep & Applications',
+        tasks: [
+          { verb: 'Complete', task: '10 product sense mock questions (write answers, time yourself to 5 minutes each)' },
+          { verb: 'Do', task: '3 mock PM interviews with peers or mentors - record and review' },
+          { verb: 'Build', task: 'your target company list (10 companies) with specific roles and application deadlines' },
+          { verb: 'Write', task: 'a tailored resume and cover letter for your top 3 target companies' },
+          { verb: 'Reach out', task: 'to 5 PMs at your target companies for informational interviews' },
+        ],
+        milestone: 'You have submitted your first 3 applications with tailored materials and at least 1 referral',
+      },
+      low: {
+        title: 'Launch: Foundations & First Applications',
+        tasks: [
+          { verb: 'Complete', task: '5 product sense practice questions (write answers, no time limit - focus on structure)' },
+          { verb: 'Do', task: '2 mock PM interviews - focus on structured thinking, not speed' },
+          { verb: 'Build', task: 'your target company list (5-8 companies matching your experience level)' },
+          { verb: 'Write', task: 'a PM-focused resume highlighting transferable skills from your current role' },
+          { verb: 'Reach out', task: 'to 3 PMs for informational conversations about their transition story' },
+        ],
+        milestone: 'You have submitted your first application and had at least 1 informational interview',
+      },
+    };
+
+    function generateRoadmap(answers) {
+      const result = computeScore(answers);
+      const subtype = result.allLow ? 'consumer' : result.subtype;
+      const isHighReadiness = result.readiness >= 2;
+      const hoursLabel = answers.q11_hours || '10-15 hours';
+
+      let weeksPerPhase;
+      if (hoursLabel === 'Less than 5 hours') weeksPerPhase = 3;
+      else if (hoursLabel === '5-10 hours') weeksPerPhase = 2.5;
+      else if (hoursLabel === '10-15 hours') weeksPerPhase = 2;
+      else weeksPerPhase = 1.5;
+
+      const phases = [];
+      let weekCounter = 1;
+
+      // Phase 1: Gap close (always first)
+      const gapPhase = GAP_PHASE[result.gapLabel] || GAP_PHASE['Stakeholder Communication'];
+      const gapWeeks = Math.round(weeksPerPhase);
+      phases.push({
+        number: phases.length + 1,
+        title: gapPhase.title,
+        weeks: `Week ${weekCounter}-${weekCounter + gapWeeks - 1}`,
+        tasks: gapPhase.tasks,
+        milestone: gapPhase.milestone,
+        isCurrent: true,
+      });
+      weekCounter += gapWeeks;
+
+      // Phase 2 & 3: Sub-type core + build
+      const subtypePhases = SUBTYPE_PHASES[subtype] || SUBTYPE_PHASES.consumer;
+      subtypePhases.forEach((sp) => {
+        const phaseWeeks = Math.round(weeksPerPhase * 1.5);
+        phases.push({
+          number: phases.length + 1,
+          title: sp.title,
+          weeks: `Week ${weekCounter}-${weekCounter + phaseWeeks - 1}`,
+          tasks: sp.tasks,
+          milestone: sp.milestone,
+          isCurrent: false,
+        });
+        weekCounter += phaseWeeks;
+      });
+
+      // Phase 4: Launch
+      const launch = isHighReadiness ? LAUNCH_PHASE.high : LAUNCH_PHASE.low;
+      const launchWeeks = Math.round(weeksPerPhase * 2);
+      phases.push({
+        number: phases.length + 1,
+        title: launch.title,
+        weeks: `Week ${weekCounter}-${weekCounter + launchWeeks - 1}`,
+        tasks: launch.tasks,
+        milestone: launch.milestone,
+        isCurrent: false,
+      });
+      weekCounter += launchWeeks;
+
+      return {
+        phases,
+        totalWeeks: weekCounter - 1,
+        subtypeLabel: result.allLow ? 'Generalist PM' : result.subtypeLabel,
+        gapLabel: result.gapLabel,
+        hoursLabel,
+        verdict: result.verdict,
+      };
+    }
+
+    // ── Auth Screen (Sign Up / Login) ──
+    function AuthScreen({ onAuth }) {
+      const [mode, setMode] = useState('login');
+      const [name, setName] = useState('');
+      const [email, setEmail] = useState('');
+      const [password, setPassword] = useState('');
+      const [error, setError] = useState('');
+      const [loading, setLoading] = useState(false);
+      const googleBtnRef = useRef(null);
+
+      useEffect(() => {
+        if (window.google && googleBtnRef.current) {
+          window.google.accounts.id.initialize({
+            client_id: GOOGLE_CLIENT_ID,
+            callback: (response) => {
+              const payload = decodeJwtPayload(response.credential);
+              const userData = {
+                name: payload.name,
+                email: payload.email,
+                picture: payload.picture,
+              };
+              localStorage.setItem('pm_quiz_user', JSON.stringify(userData));
+              onAuth(userData);
+            },
+          });
+          window.google.accounts.id.renderButton(googleBtnRef.current, {
+            theme: 'outline',
+            size: 'large',
+            width: 280,
+            text: 'signin_with',
+            shape: 'pill',
+          });
+        }
+      }, []);
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        setError('');
+        setLoading(true);
+
+        try {
+          if (mode === 'signup') {
+            if (!name.trim()) { setError('Please enter your name'); setLoading(false); return; }
+            const { data, error: signUpError } = await supabase.auth.signUp({
+              email,
+              password,
+              options: { data: { full_name: name.trim() } },
+            });
+            if (signUpError) { setError(signUpError.message); setLoading(false); return; }
+            const userData = { name: name.trim(), email, picture: null };
+            localStorage.setItem('pm_quiz_user', JSON.stringify(userData));
+            saveQuizUser(userData, null, null);
+            onAuth(userData);
+          } else {
+            const { data, error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+            if (signInError) { setError(signInError.message); setLoading(false); return; }
+            const meta = data.user.user_metadata;
+            const userData = { name: meta.full_name || email.split('@')[0], email, picture: null };
+            localStorage.setItem('pm_quiz_user', JSON.stringify(userData));
+            onAuth(userData);
+          }
+        } catch (err) {
+          setError('Something went wrong. Please try again.');
+          setLoading(false);
+        }
+      };
+
+      return (
+        <div className="screen-content auth fade-in">
+          <div className="welcome-icon">&#x1F9ED;</div>
+          <h1>PMPulse</h1>
+          <p className="subtitle">{mode === 'signup' ? 'Create your account' : 'Welcome back'}</p>
+
+          <form className="auth-form" onSubmit={handleSubmit}>
+            {mode === 'signup' && (
+              <div className="auth-field">
+                <label className="auth-label">Name</label>
+                <input
+                  type="text"
+                  className="auth-input"
+                  placeholder="Your first name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </div>
+            )}
+            <div className="auth-field">
+              <label className="auth-label">Email</label>
+              <input
+                type="email"
+                className="auth-input"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+            </div>
+            <div className="auth-field">
+              <label className="auth-label">Password</label>
+              <input
+                type="password"
+                className="auth-input"
+                placeholder={mode === 'signup' ? 'Create a password (min 6 characters)' : 'Your password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                minLength={6}
+              />
+            </div>
+
+            {error && <p className="auth-error">{error}</p>}
+
+            <button type="submit" className="btn-primary" disabled={loading}>
+              {loading ? 'Please wait...' : mode === 'signup' ? 'Create Account' : 'Log In'}
+            </button>
+          </form>
+
+          <div className="auth-divider">
+            <span>or</span>
+          </div>
+
+          <div ref={googleBtnRef} className="google-btn-wrapper"></div>
+
+          <p className="auth-switch">
+            {mode === 'signup' ? (
+              <>Already have an account? <button className="btn-text" onClick={() => { setMode('login'); setError(''); }}>Log in</button></>
+            ) : (
+              <>Don't have an account? <button className="btn-text" onClick={() => { setMode('signup'); setError(''); }}>Sign up</button></>
+            )}
+          </p>
+        </div>
+      );
+    }
+
+    // ── Welcome Screen ──
+    function WelcomeScreen({ onStart, onLogout, user }) {
+      return (
+        <div className="screen-content welcome fade-in">
+          <div className="welcome-icon">&#x1F9ED;</div>
+          <h1>PMPulse</h1>
+          <p className="subtitle">Your PM Career Diagnostic</p>
+          <p className="body-subtext">Find out where you stand — and what to do next</p>
+          <p className="body-text">
+            12 quick questions. 5 minutes. A personalised verdict on your PM fit,
+            your ideal PM track, and the first gap to close.
+          </p>
+          <div className="signed-in-section">
+            <div className="user-greeting">
+              {user && user.picture && <img src={user.picture} className="user-avatar" alt="" referrerPolicy="no-referrer" />}
+              <span>Welcome{user ? `, ${user.name.split(' ')[0]}` : ''}</span>
+            </div>
+            <button className="btn-primary" onClick={onStart}>
+              Let's Begin <span>&#8594;</span>
+            </button>
+            <button className="btn-text" onClick={onLogout}>
+              Sign out
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // ── Loading Screen ──
+    function LoadingScreen() {
+      return (
+        <div className="screen-content loading fade-in">
+          <div className="spinner"></div>
+          <h2>Calculating your results...</h2>
+          <p>Mapping your profile to PM tracks</p>
+        </div>
+      );
+    }
+
+    // ── Fit Card Screen ──
+    function FitCardScreen({ answers, onNext }) {
+      const result = computeScore(answers);
+      const [showDetails, setShowDetails] = useState(false);
+
+      return (
+        <div className="screen-content fitcard fade-in">
+          <div className="fitcard-header">
+            <div className="fitcard-icon">&#x1F4CB;</div>
+            <h2 className="fitcard-title">Your PMPulse Report</h2>
+          </div>
+
+          {/* Verdict */}
+          <div className="fitcard-section fitcard-verdict-section">
+            <div className="fitcard-label">PM Fit</div>
+            <div className="fitcard-verdict" style={{ color: result.verdictColor }}>
+              {result.verdict}
+            </div>
+            <p className="fitcard-message">{result.verdictMessage}</p>
+          </div>
+
+          {/* Recommended Track */}
+          <div className="fitcard-section">
+            <div className="fitcard-label">Recommended Track</div>
+            <div className="fitcard-track">
+              {result.allLow ? (
+                <>
+                  <div className="fitcard-track-name">Generalist PM - Explore Before Specialising</div>
+                  <p className="fitcard-track-desc">Your profile doesn't point strongly to one PM type yet - and that's completely normal. Your first step is to try exercises across different PM types to see what resonates.</p>
+                </>
+              ) : (
+                <>
+                  <div className="fitcard-track-name">
+                    {result.subtypeLabel}
+                    {result.companyLabel !== 'your roadmap will help you decide'
+                      ? ` - ${result.companyLabel}`
+                      : ''}
+                  </div>
+                  <p className="fitcard-track-desc">{result.subtypeDesc}</p>
+                  {result.secondaryType && (
+                    <p className="fitcard-secondary">
+                      Also a strong match: <strong>{SUBTYPE_LABELS[result.secondaryType]}</strong>. You could thrive in either - your roadmap will help you decide.
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Biggest Gap */}
+          <div className="fitcard-section">
+            <div className="fitcard-label">Your Biggest Gap</div>
+            <div className="fitcard-gap">
+              <div className="fitcard-gap-header">
+                <span className="fitcard-gap-name">{result.gapLabel}</span>
+                <span className={`fitcard-severity fitcard-severity-${result.severity.toLowerCase()}`}>
+                  {result.severity}
+                </span>
+              </div>
+              <p className="fitcard-message">{result.gapMessage}</p>
+            </div>
+          </div>
+
+          {/* Timeline */}
+          <div className="fitcard-section">
+            <div className="fitcard-label">Estimated Timeline</div>
+            <div className="fitcard-timeline">
+              <span className="fitcard-timeline-range">{result.estimatedMin}-{result.estimatedMax} weeks</span>
+              <span className="fitcard-timeline-hours"> at {answers.q11_hours}/week</span>
+            </div>
+            {result.timelineWarning && (
+              <div className="fitcard-warning">
+                <span className="fitcard-warning-icon">&#9888;</span>
+                <p>{result.timelineWarning}</p>
+              </div>
+            )}
+          </div>
+
+          {/* Score breakdown toggle */}
+          <button
+            className="fitcard-details-toggle"
+            onClick={() => setShowDetails(!showDetails)}
+          >
+            {showDetails ? 'Hide score breakdown' : 'See score breakdown'} {showDetails ? '\u25B2' : '\u25BC'}
+          </button>
+
+          {showDetails && (
+            <div className="fitcard-breakdown fade-in">
+              <div className="fitcard-breakdown-row">
+                <span>Product-Readiness</span>
+                <div className="fitcard-bar-track">
+                  <div className="fitcard-bar-fill" style={{ width: `${(result.readiness / 3) * 100}%` }}></div>
+                </div>
+                <span className="fitcard-bar-score">{result.readiness}/3</span>
+              </div>
+              <div className="fitcard-breakdown-row">
+                <span>Motivation</span>
+                <div className="fitcard-bar-track">
+                  <div className="fitcard-bar-fill fitcard-bar-warm" style={{ width: `${(result.motivation / 2) * 100}%` }}></div>
+                </div>
+                <span className="fitcard-bar-score">{result.motivation}/2</span>
+              </div>
+              <div className="fitcard-breakdown-row">
+                <span>Ambiguity Tolerance</span>
+                <div className="fitcard-bar-track">
+                  <div className="fitcard-bar-fill" style={{ width: `${(result.ambiguity / 3) * 100}%` }}></div>
+                </div>
+                <span className="fitcard-bar-score">{result.ambiguity}/3</span>
+              </div>
+              <div className="fitcard-total">
+                Total: {result.totalScore}/8
+              </div>
+            </div>
+          )}
+
+          {/* CTA */}
+          <div className="fitcard-cta">
+            <button className="btn-primary fitcard-cta-btn" onClick={onNext}>
+              What happens next <span>&#8594;</span>
+            </button>
+            <p className="fitcard-cta-note">See what PM actually looks like before you take your first step</p>
+          </div>
+        </div>
+      );
+    }
+
+    // ── Reality Check Screen ──
+    function RealityCheckScreen({ answers, onNext, onBack }) {
+      const result = computeScore(answers);
+      const subtype = result.allLow ? 'consumer' : result.subtype;
+      const weekData = WEEK_IN_LIFE[subtype];
+
+      return (
+        <div className="screen-content reality fade-in">
+          <div className="reality-header">
+            <button className="btn-back" onClick={onBack}>&#8592; Back to results</button>
+          </div>
+
+          <h2 className="reality-title">What PM Actually Looks Like</h2>
+          <p className="reality-subtitle">Before you take your first step, here is what you are stepping into.</p>
+
+          {/* Stats */}
+          <div className="reality-stats">
+            {REALITY_STATS.map((item, i) => (
+              <div key={i} className="reality-stat-card">
+                <div className="reality-stat-number">{item.stat}</div>
+                <div className="reality-stat-label">{item.label}</div>
+                <p className="reality-stat-detail">{item.detail}</p>
+                {item.source && <span className="reality-stat-source">{item.source}</span>}
+              </div>
+            ))}
+          </div>
+
+          {/* Week in the life */}
+          <div className="reality-section">
+            <div className="reality-section-label">A real week as a {weekData.title}</div>
+            <div className="reality-week">
+              {weekData.days.map((d, i) => (
+                <div key={i} className="reality-day">
+                  <span className="reality-day-label">{d.day}</span>
+                  <p className="reality-day-task">{d.task}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Who succeeds / who struggles */}
+          <div className="reality-traits">
+            <div className="reality-trait-col">
+              <div className="reality-trait-header reality-trait-success">People who succeed</div>
+              {SUCCESS_TRAITS.map((t, i) => (
+                <div key={i} className="reality-trait-item">
+                  <span className="reality-trait-icon reality-trait-icon-success">&#x2713;</span>
+                  <span>{t}</span>
+                </div>
+              ))}
+            </div>
+            <div className="reality-trait-col">
+              <div className="reality-trait-header reality-trait-struggle">People who struggle</div>
+              {STRUGGLE_TRAITS.map((t, i) => (
+                <div key={i} className="reality-trait-item">
+                  <span className="reality-trait-icon reality-trait-icon-struggle">&#x2717;</span>
+                  <span>{t}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* CTA */}
+          <div className="reality-cta">
+            <p className="reality-cta-message">Still in? Good. That honesty with yourself is the first PM skill.</p>
+            <button className="btn-primary reality-cta-btn" onClick={onNext}>
+              I am ready for my first step <span>&#8594;</span>
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // ── Action Gate Screen ──
+    function ActionGateScreen({ answers, onSubmit, onBack }) {
+      const [response, setResponse] = useState('');
+      const cluster = getTaskCluster(answers.q1_role || '');
+      const task = ACTION_TASKS[cluster];
+      const wordCount = response.trim() ? response.trim().split(/\s+/).length : 0;
+      const minWords = 50;
+      const canSubmit = wordCount >= minWords;
+
+      return (
+        <div className="screen-content gate fade-in">
+          <div className="gate-header">
+            <button className="btn-back" onClick={onBack}>&#8592; Back to results</button>
+          </div>
+
+          <div className="gate-task-badge">
+            <span className="gate-task-icon">{task.icon}</span>
+            <span className="gate-task-cluster">{task.cluster} Background</span>
+            <span className="gate-task-time">{task.time}</span>
+          </div>
+
+          <h2 className="gate-title">Your First Step: {task.title}</h2>
+
+          <p className="gate-instruction">{task.instruction}</p>
+
+          <ol className="gate-bullets">
+            {task.bullets.map((b, i) => (
+              <li key={i}>{b}</li>
+            ))}
+          </ol>
+
+          <div className="gate-textarea-wrap">
+            <textarea
+              className="gate-textarea"
+              placeholder={task.placeholder}
+              value={response}
+              onChange={(e) => setResponse(e.target.value)}
+              rows={8}
+            />
+            <div className="gate-word-count">
+              <span className={wordCount >= minWords ? 'gate-word-ok' : ''}>{wordCount} words</span>
+              {wordCount < minWords && <span className="gate-word-hint"> (minimum {minWords})</span>}
+            </div>
+          </div>
+
+          <div className="gate-tip">
+            <span className="gate-tip-icon">&#x1F4A1;</span>
+            <p>{task.tip}</p>
+          </div>
+
+          <button
+            className="btn-primary gate-submit-btn"
+            disabled={!canSubmit}
+            onClick={() => onSubmit(response)}
+          >
+            Submit my first step <span>&#8594;</span>
+          </button>
+        </div>
+      );
+    }
+
+    // ── Confirmation Screen ──
+    function ConfirmationScreen({ answers, onNext }) {
+      const cluster = getTaskCluster(answers.q1_role || '');
+      const task = ACTION_TASKS[cluster];
+
+      return (
+        <div className="screen-content confirmation fade-in">
+          <div className="confirmation-icon">&#x1F389;</div>
+          <h2 className="confirmation-title">You just did what 60% of aspiring PMs never do</h2>
+          <p className="confirmation-subtitle">You took action.</p>
+
+          <div className="confirmation-card">
+            <div className="confirmation-check">&#x2713;</div>
+            <div>
+              <div className="confirmation-task-label">{task.title} - Complete</div>
+              <p className="confirmation-task-note">Your {task.cluster.toLowerCase()} background shaped this task. It is your first proof of PM thinking.</p>
+            </div>
+          </div>
+
+          <div className="confirmation-what-next">
+            <div className="confirmation-label">What this means</div>
+            <p>Most people who take a career diagnostic close the tab and never come back. You did not just read your results - you acted on them. That bias toward action is the single strongest predictor of a successful PM transition.</p>
+          </div>
+
+          <div className="confirmation-cta-section">
+            <button className="btn-primary confirmation-roadmap-btn" onClick={onNext}>
+              See your personalised roadmap <span>&#8594;</span>
+            </button>
+            <p className="confirmation-roadmap-note">Your roadmap is unlocked. It starts with your biggest gap.</p>
+          </div>
+        </div>
+      );
+    }
+
+    // ── Roadmap Screen ──
+    function RoadmapScreen({ answers }) {
+      const roadmap = generateRoadmap(answers);
+      const [expandedPhase, setExpandedPhase] = useState(0);
+
+      return (
+        <div className="screen-content roadmap fade-in">
+          <div className="roadmap-header">
+            <div className="roadmap-icon">&#x1F5FA;</div>
+            <h2 className="roadmap-title">Your PM Roadmap</h2>
+          </div>
+
+          <div className="roadmap-summary">
+            <div className="roadmap-summary-item">
+              <span className="roadmap-summary-label">Track</span>
+              <span className="roadmap-summary-value">{roadmap.subtypeLabel}</span>
+            </div>
+            <div className="roadmap-summary-item">
+              <span className="roadmap-summary-label">Timeline</span>
+              <span className="roadmap-summary-value">{roadmap.totalWeeks} weeks</span>
+            </div>
+            <div className="roadmap-summary-item">
+              <span className="roadmap-summary-label">Pace</span>
+              <span className="roadmap-summary-value">{roadmap.hoursLabel}/week</span>
+            </div>
+          </div>
+
+          <p className="roadmap-intro">
+            This roadmap starts with your biggest gap and builds toward your first PM application. Every task is something you do, not something you read.
+          </p>
+
+          <div className="roadmap-phases">
+            {roadmap.phases.map((phase, i) => {
+              const isExpanded = expandedPhase === i;
+              return (
+                <div key={i} className={`roadmap-phase ${phase.isCurrent ? 'roadmap-phase-current' : ''}`}>
+                  <div
+                    className="roadmap-phase-header"
+                    onClick={() => setExpandedPhase(isExpanded ? -1 : i)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setExpandedPhase(isExpanded ? -1 : i); }}
+                  >
+                    <div className="roadmap-phase-marker">
+                      <div className={`roadmap-phase-dot ${phase.isCurrent ? 'roadmap-phase-dot-active' : ''}`}>{phase.number}</div>
+                      {i < roadmap.phases.length - 1 && <div className="roadmap-phase-line"></div>}
+                    </div>
+                    <div className="roadmap-phase-info">
+                      <div className="roadmap-phase-title">{phase.title}</div>
+                      <div className="roadmap-phase-weeks">{phase.weeks}</div>
+                    </div>
+                    <span className="roadmap-phase-toggle">{isExpanded ? '\u25B2' : '\u25BC'}</span>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="roadmap-phase-body fade-in">
+                      <div className="roadmap-tasks">
+                        {phase.tasks.map((t, j) => (
+                          <div key={j} className="roadmap-task">
+                            <span className="roadmap-task-verb">{t.verb}</span>
+                            <span className="roadmap-task-desc">{t.task}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="roadmap-milestone">
+                        <span className="roadmap-milestone-icon">&#x1F3C1;</span>
+                        <div>
+                          <div className="roadmap-milestone-label">Milestone</div>
+                          <p className="roadmap-milestone-text">{phase.milestone}</p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="roadmap-footer">
+            <p className="roadmap-footer-note">This roadmap was generated from your diagnostic profile. It is a starting point, not a contract. Adjust as you learn what works for you.</p>
+            <button className="btn-primary roadmap-restart-btn" onClick={() => window.location.reload()}>
+              Start over <span>&#8594;</span>
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // ── Question Screen ──
+    function QuestionScreen({ question, index, total, answers, onAnswer, onBack, onContinue, animClass }) {
+      const currentAnswer = answers[question.id];
+      const isMulti = question.type === 'multi';
+      const selected = isMulti ? (currentAnswer || []) : currentAnswer;
+      const [flashOption, setFlashOption] = useState(null);
+
+      const strengthAnswers = answers['q7_strengths'] || [];
+
+      const canContinue = isMulti && (
+        question.anyCount
+          ? selected.length > 0
+          : selected.length === question.exactCount
+      );
+
+      const handleClick = (option) => {
+        if (!isMulti) {
+          // Single select: flash then auto-advance
+          setFlashOption(option);
+          onAnswer(question.id, option);
+          setTimeout(() => {
+            setFlashOption(null);
+            onContinue();
+          }, 400);
+        } else {
+          // Multi select: toggle
+          let newSelected = [...selected];
+
+          if (question.noneOption) {
+            if (option === question.noneOption) {
+              newSelected = [option];
+            } else {
+              newSelected = newSelected.filter((s) => s !== question.noneOption);
+              if (newSelected.includes(option)) {
+                newSelected = newSelected.filter((s) => s !== option);
+              } else {
+                newSelected.push(option);
+              }
+            }
+          } else {
+            if (newSelected.includes(option)) {
+              newSelected = newSelected.filter((s) => s !== option);
+            } else {
+              if (question.exactCount && newSelected.length >= question.exactCount) {
+                newSelected.shift();
+              }
+              newSelected.push(option);
+            }
+          }
+          onAnswer(question.id, newSelected);
+        }
+      };
+
+      return (
+        <div className={`screen-content ${animClass}`}>
+          <div className="dimension-label">{question.dimension}</div>
+          <h2 className="question-text">{question.question}</h2>
+          {(isMulti && question.helperText) && (
+            <p className="helper-text">{question.helperText}</p>
+          )}
+          {!isMulti && <div style={{ marginBottom: '1.2rem' }}></div>}
+
+          <div className={`options-list ${isMulti ? 'multi' : ''}`}>
+            {question.options.map((option) => {
+              const isSelected = isMulti
+                ? selected.includes(option)
+                : selected === option;
+              const isFlash = flashOption === option;
+              const isStrength = question.showStrengthHints && strengthAnswers.includes(option);
+
+              return (
+                <div
+                  key={option}
+                  className={`option ${isSelected ? 'selected' : ''} ${isFlash ? 'flash' : ''}`}
+                  onClick={() => handleClick(option)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleClick(option); }}
+                >
+                  <div className="option-check"></div>
+                  <span style={{ flex: 1 }}>{option}</span>
+                  {isStrength && <span className="strength-hint">your strength</span>}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="question-footer">
+            {index > 0 ? (
+              <button className="btn-back" onClick={onBack}>
+                &#8592; Back
+              </button>
+            ) : <div className="spacer"></div>}
+            <div className="spacer"></div>
+            {isMulti && (
+              <button
+                className="btn-primary"
+                disabled={!canContinue}
+                onClick={onContinue}
+              >
+                Continue <span>&#8594;</span>
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // ── Main App ──
+    function App() {
+      const [user, setUser] = useState(() => {
+        const saved = localStorage.getItem('pm_quiz_user');
+        return saved ? JSON.parse(saved) : null;
+      });
+      const [screen, setScreen] = useState(user ? 'welcome' : 'auth');
+      const [questionIndex, setQuestionIndex] = useState(0);
+      const [answers, setAnswers] = useState({});
+      const [animClass, setAnimClass] = useState('fade-in');
+      const transitioning = useRef(false);
+
+      const handleAuth = (userData) => {
+        setUser(userData);
+        animateTransition('forward', () => {
+          setScreen('welcome');
+        });
+      };
+
+      const handleLogout = () => {
+        localStorage.removeItem('pm_quiz_user');
+        setUser(null);
+        supabase.auth.signOut();
+        animateTransition('back', () => {
+          setScreen('auth');
+        });
+      };
+
+      const animateTransition = useCallback((direction, callback) => {
+        if (transitioning.current) return;
+        transitioning.current = true;
+
+        const outClass = direction === 'forward' ? 'fade-out-left' : 'fade-out-right';
+        const inClass = direction === 'forward' ? 'fade-in-right' : 'fade-in-left';
+
+        setAnimClass(outClass);
+        setTimeout(() => {
+          callback();
+          setAnimClass(inClass);
+          setTimeout(() => {
+            transitioning.current = false;
+          }, 300);
+        }, 300);
+      }, []);
+
+      const handleStart = () => {
+        animateTransition('forward', () => {
+          setScreen('questions');
+          setQuestionIndex(0);
+        });
+      };
+
+      const handleAnswer = (id, value) => {
+        setAnswers((prev) => ({ ...prev, [id]: value }));
+      };
+
+      const handleContinue = () => {
+        if (questionIndex < QUESTIONS.length - 1) {
+          animateTransition('forward', () => {
+            setQuestionIndex((i) => i + 1);
+          });
+        } else {
+          // Last question - go to loading
+          animateTransition('forward', () => {
+            setScreen('loading');
+          });
+          setTimeout(() => {
+            setAnimClass('fade-in');
+            setScreen('summary');
+          }, 2500);
+        }
+      };
+
+      const handleBack = () => {
+        if (questionIndex > 0) {
+          animateTransition('back', () => {
+            setQuestionIndex((i) => i - 1);
+          });
+        }
+      };
+
+      const handleGoToReality = () => {
+        animateTransition('forward', () => {
+          setScreen('reality');
+        });
+      };
+
+      const handleRealityBack = () => {
+        animateTransition('back', () => {
+          setScreen('summary');
+        });
+      };
+
+      const handleGoToGate = () => {
+        animateTransition('forward', () => {
+          setScreen('gate');
+        });
+      };
+
+      const handleGateBack = () => {
+        animateTransition('back', () => {
+          setScreen('reality');
+        });
+      };
+
+      const handleGateSubmit = (response) => {
+        // Save user data + quiz results to Supabase
+        if (user) {
+          const result = computeScore(answers);
+          saveQuizUser(user, answers, result);
+        }
+        animateTransition('forward', () => {
+          setScreen('confirmation');
+        });
+      };
+
+      const handleGoToRoadmap = () => {
+        animateTransition('forward', () => {
+          setScreen('roadmap');
+        });
+      };
+
+      const progress = screen === 'questions'
+        ? ((questionIndex + 1) / QUESTIONS.length) * 100
+        : (screen === 'summary' || screen === 'loading' || screen === 'reality' || screen === 'gate' || screen === 'confirmation' || screen === 'roadmap') ? 100 : 0;
+
+      return (
+        <div className="quiz-shell">
+          {screen === 'questions' && (
+            <div className="progress-bar">
+              <div className="progress-label">
+                <span>{QUESTIONS[questionIndex].dimension}</span>
+                <span>{questionIndex + 1} of {QUESTIONS.length}</span>
+              </div>
+              <div className="progress-track">
+                <div className="progress-fill" style={{ width: `${progress}%` }}></div>
+              </div>
+            </div>
+          )}
+
+          <div className="card">
+            {screen === 'auth' && (
+              <AuthScreen onAuth={handleAuth} />
+            )}
+            {screen === 'welcome' && (
+              <WelcomeScreen onStart={handleStart} onLogout={handleLogout} user={user} />
+            )}
+            {screen === 'questions' && (
+              <QuestionScreen
+                key={questionIndex}
+                question={QUESTIONS[questionIndex]}
+                index={questionIndex}
+                total={QUESTIONS.length}
+                answers={answers}
+                onAnswer={handleAnswer}
+                onBack={handleBack}
+                onContinue={handleContinue}
+                animClass={animClass}
+              />
+            )}
+            {screen === 'loading' && <LoadingScreen />}
+            {screen === 'summary' && <FitCardScreen answers={answers} onNext={handleGoToReality} />}
+            {screen === 'reality' && <RealityCheckScreen answers={answers} onNext={handleGoToGate} onBack={handleRealityBack} />}
+            {screen === 'gate' && <ActionGateScreen answers={answers} onSubmit={handleGateSubmit} onBack={handleGateBack} />}
+            {screen === 'confirmation' && <ConfirmationScreen answers={answers} onNext={handleGoToRoadmap} />}
+            {screen === 'roadmap' && <RoadmapScreen answers={answers} />}
+          </div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
